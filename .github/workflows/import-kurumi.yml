@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths: ['.github/workflows/import-kurumi.yml']
   workflow_dispatch:
+concurrency: kurumi-import
 permissions:
   contents: write
 jobs:
@@ -25,6 +26,7 @@ jobs:
             echo "Already imported"
             exit 0
           fi
+          test -z "$(git ls-tree -r --name-only HEAD | grep -vxF '.github/workflows/import-kurumi.yml' || true)"
           git fetch --no-tags https://github.com/OzoraID/android_kernel_qcom_sm8150.git "$BASE"
           test "$(git rev-parse FETCH_HEAD)" = "$BASE"
           test "$(git rev-parse --is-shallow-repository)" = false
