@@ -18,6 +18,22 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-18 llvm-18 lld-18 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi libelf-dev flex bison bc libssl-dev liblz4-tool device-tree-compiler
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - name: Reserve swap for full LTO with debug symbols
+        run: |
+          df -h / /mnt
+          free -h
+          for dir in /mnt /; do
+            available=$(df -BM --output=avail "$dir" | tail -1 | tr -dc '0-9')
+            if (( available > 32768 )); then
+              swapfile="$dir/kurumi-swap"
+              sudo fallocate -l 20G "$swapfile"
+              sudo chmod 600 "$swapfile"
+              sudo mkswap "$swapfile"
+              sudo swapon "$swapfile"
+              break
+            fi
+          done
+          free -h
       - name: Configure and compile Kurumi
         shell: bash
         run: |
@@ -30,6 +46,15 @@ jobs:
           make "${args[@]}" vayu_defconfig
           cp out/.config logs/config
           grep -x CONFIG_MACH_XIAOMI_VAYU=y logs/config
+          (
+            while sleep 60; do
+              tail -2 logs/build.log
+              free -h
+              df -h .
+            done
+          ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
           if ! make -j"$(nproc)" "${args[@]}" >logs/build.log 2>&1; then
             grep -iE 'error|failed|not found|undefined|No rule|fatal' logs/build.log | head -60 || true
             tail -40 logs/build.log
@@ -41,6 +66,7 @@ jobs:
           cd out/arch/arm64/boot
           find dts -iname '*vayu*.dtbo' | tee "$GITHUB_WORKSPACE/logs/overlays"
           test -s "$GITHUB_WORKSPACE/logs/overlays"
+          ls -l dts/qcom/*.dtb* | grep -E "dtb(o)?$"
           python3 - <<'PY'
           from pathlib import Path
           for name, offset, magic in [('Image',56,'41524d64'), ('dtb.img',0,'d00dfeed'), ('dtbo.img',0,'d7b7ab1e')]:
@@ -49,6 +75,21 @@ jobs:
                   if f.read(4).hex() != magic:
                       raise SystemExit('Bad header in ' + name)
               print(name, Path(name).stat().st_size)
+          import struct
+          data = Path('dtb.img').read_bytes()
+          count = 0
+          while data:
+              magic, size = struct.unpack_from('>II', data)
+              assert magic == 0xd00dfeed and 40 <= size <= len(data)
+              count += 1
+              data = data[size:]
+          assert count == 4, count
+          dtbo = Path('dtbo.img').read_bytes()
+          _, total, _, _, entries, table, page, _ = struct.unpack_from('>8I', dtbo)
+          assert entries == 1 and page == 4096 and total <= len(dtbo)
+          size, start = struct.unpack_from('>II', dtbo, table)
+          assert dtbo[start:start+size] == Path('dts/qcom/vayu-sm8150-overlay.dtbo').read_bytes()
+          print('Verified four DTBs and the vayu overlay')
           PY
           mkdir "$GITHUB_WORKSPACE/raw"
           cp Image dtb.img dtbo.img "$GITHUB_WORKSPACE/raw"
