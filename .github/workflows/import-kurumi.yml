@@ -1,0 +1,39 @@
+name: Import Kurumi beta4
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/import-kurumi.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    if: github.repository == 'Ncorror/Neko-Kernel-Vayu' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BASE: 558d9d694df71fcf28a64529b24ed563b41bdfbd
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Fetch and verify the pinned history without running upstream code
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null; then
+            echo "Already imported"
+            exit 0
+          fi
+          git fetch --no-tags https://github.com/OzoraID/android_kernel_qcom_sm8150.git "$BASE"
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          git cat-file -e "$BASE:COPYING"
+          git grep -qx 'CONFIG_MACH_XIAOMI_VAYU=y' "$BASE" -- arch/arm64/configs/vayu_defconfig
+          git grep -qx 'SUBLEVEL = 357' "$BASE" -- Makefile
+          test -z "$(git ls-tree -r --name-only "$BASE" -- .github/workflows)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --no-ff --allow-unrelated-histories -m "Import Kurumi-Inggrasia beta4 for POCO X3 Pro from OzoraID/android_kernel_qcom_sm8150" "$BASE"
+          git diff --exit-code "$BASE" HEAD -- . ':(exclude).github/workflows/import-kurumi.yml'
+          git push origin HEAD:refs/heads/main
