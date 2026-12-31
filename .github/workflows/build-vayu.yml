@@ -1,0 +1,71 @@
+name: Build vayu baseline
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/build-vayu.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install LLVM and build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-18 llvm-18 lld-18 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi libelf-dev flex bison bc libssl-dev liblz4-tool device-tree-compiler
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - name: Configure and compile Kurumi
+        shell: bash
+        run: |
+          mkdir -p logs
+          args=(O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+            CROSS_COMPILE_COMPAT=arm-linux-gnueabi-)
+          git rev-parse HEAD | tee logs/revision
+          clang --version | tee logs/compiler
+          make "${args[@]}" vayu_defconfig
+          cp out/.config logs/config
+          grep -x CONFIG_MACH_XIAOMI_VAYU=y logs/config
+          if ! make -j"$(nproc)" "${args[@]}" >logs/build.log 2>&1; then
+            grep -iE 'error|failed|not found|undefined|No rule|fatal' logs/build.log | head -60 || true
+            tail -40 logs/build.log
+            exit 1
+          fi
+          tail -15 logs/build.log
+      - name: Verify raw kernel and device trees
+        run: |
+          cd out/arch/arm64/boot
+          find dts -iname '*vayu*.dtbo' | tee "$GITHUB_WORKSPACE/logs/overlays"
+          test -s "$GITHUB_WORKSPACE/logs/overlays"
+          python3 - <<'PY'
+          from pathlib import Path
+          for name, offset, magic in [('Image',56,'41524d64'), ('dtb.img',0,'d00dfeed'), ('dtbo.img',0,'d7b7ab1e')]:
+              with open(name,'rb') as f:
+                  f.seek(offset)
+                  if f.read(4).hex() != magic:
+                      raise SystemExit('Bad header in ' + name)
+              print(name, Path(name).stat().st_size)
+          PY
+          mkdir "$GITHUB_WORKSPACE/raw"
+          cp Image dtb.img dtbo.img "$GITHUB_WORKSPACE/raw"
+          cd "$GITHUB_WORKSPACE/raw"
+          cp ../logs/{config,revision,compiler} .
+          cp ../out/include/config/kernel.release .
+          cat kernel.release
+          sha256sum Image dtb.img dtbo.img config > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vayu-raw-${{ github.run_number }}
+          path: raw/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: vayu-logs-${{ github.run_number }}
+          path: logs/
+          retention-days: 7
