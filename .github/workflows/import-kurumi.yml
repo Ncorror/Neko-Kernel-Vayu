@@ -31,8 +31,8 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = "$BASE"
           test "$(git rev-parse --is-shallow-repository)" = false
           git cat-file -e "$BASE:COPYING"
-          git grep -qx 'CONFIG_MACH_XIAOMI_VAYU=y' "$BASE" -- arch/arm64/configs/vayu_defconfig
-          git grep -qx 'SUBLEVEL = 357' "$BASE" -- Makefile
+          git grep -q '^CONFIG_MACH_XIAOMI_VAYU=y$' "$BASE" -- arch/arm64/configs/vayu_defconfig
+          git grep -q '^SUBLEVEL = 357$' "$BASE" -- Makefile
           test -z "$(git ls-tree -r --name-only "$BASE" -- .github/workflows)"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
